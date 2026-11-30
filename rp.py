@@ -9,6 +9,7 @@ Deterministico e senza Streamlit. Cosa calcola:
 """
 import datetime as dt
 import hashlib
+import re
 
 from core import to_float
 from sc import data_da
@@ -176,6 +177,47 @@ def calcola_rp(rapp, segn, p=None):
     avvisi = [f"{c['Cantiere']}: nessun rapportino da {c['Giorni lavorativi senza rapportino']} giorni lavorativi." for c in cantieri if c["Stato"] != "ok"]
     avvisi += [f"Segnalazione {s['Gravita'].lower()} aperta a {s['Cantiere']}: {s['Descrizione'][:60]}" + (" (scaduta)" if s["Stato scadenza"] == "bad" else "") for s in seg if s["Livello"] == "bad"]
     return {"params": {**p, "oggi": oggi}, "cantieri": cantieri, "segnalazioni": seg, "kpi": kpi, "avvisi": avvisi}
+
+
+# ----------------------------------------------------------------------------
+# Rapportino da foto o audio con l'IA
+# ----------------------------------------------------------------------------
+PROMPT_RAPPORTINO = (
+    "Sei un assistente di un'impresa edile italiana. Ti viene dato il rapportino di un cantiere, come foto di un foglio o di una lavagna scritti a mano, "
+    "oppure come audio con un capocantiere che racconta a voce la giornata. Estrai i dati e rispondi SOLO con un JSON di questo tipo, senza testo aggiuntivo:\n"
+    '{"cantiere": "nome del cantiere se e\' scritto o detto, altrimenti stringa vuota", "data": "AAAA-MM-GG se e\' indicata, altrimenti stringa vuota", '
+    '"meteo": "una tra Sereno, Nuvoloso, Pioggia, Vento forte, Neve / gelo, Caldo estremo, oppure stringa vuota se non si capisce", '
+    '"lavorazioni": "descrizione sintetica delle lavorazioni eseguite", "mezzi": "mezzi usati, separati da virgola, o stringa vuota", '
+    '"note": "altre note utili (ritardi, problemi, materiali mancanti...) o stringa vuota", '
+    '"presenze": [{"persona": "nome e cognome della persona presente", "ore": numero di ore lavorate da quella persona}]}\n'
+    "Regole: usa stringa vuota o lista vuota se un dato non c'e'; non inventare nulla; le ore sono numeri con il punto decimale; la data va in formato AAAA-MM-GG."
+)
+
+
+def normalizza_ai_rapportino(d):
+    """Ripulisce la risposta dell'IA (che puo' sbagliare formato) per il rapportino da foto/audio:
+    restituisce {'cantiere','data','meteo','lavorazioni','mezzi','note','presenze':[{'persona','ore'}]}."""
+    if not isinstance(d, dict):
+        return {"cantiere": "", "data": "", "meteo": "", "lavorazioni": "", "mezzi": "", "note": "", "presenze": []}
+    data = ""
+    m = re.match(r"^\s*(\d{4})-(\d{1,2})-(\d{1,2})", str(d.get("data") or ""))
+    if m:
+        try:
+            data = dt.date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+        except ValueError:
+            data = ""
+    meteo = _s(d.get("meteo"))
+    if meteo not in METEO:
+        meteo = ""
+    presenze = []
+    for p in (d.get("presenze") or [])[:200]:
+        if not isinstance(p, dict):
+            continue
+        nome, ore = _s(p.get("persona") or p.get("nome")), to_float(p.get("ore"), 0.0)
+        if nome and ore > 0:
+            presenze.append({"persona": nome, "ore": ore})
+    return {"cantiere": _s(d.get("cantiere")), "data": data, "meteo": meteo, "lavorazioni": _s(d.get("lavorazioni")),
+            "mezzi": _s(d.get("mezzi")), "note": _s(d.get("note")), "presenze": presenze}
 
 
 def oggi_italia():

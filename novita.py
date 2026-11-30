@@ -17,6 +17,14 @@ MAX_MANUALI = 200
 
 # Piu' recente in alto. Campi: id (versione), data (AAAA-MM-GG), quando (testo da mostrare, facoltativo), titolo, voci (cosa cambia per te), strumenti (sigle o nomi)
 NOVITE = [
+    {"id": "3.34.0", "data": "2026-11-29", "titolo": "Rapportini: compila da una foto o da un audio con l'IA", "voci": [
+        "Nella scheda «1. Rapportino», prima del modulo, c'è ora «🤖 Compila da foto o audio (facoltativo)»: carica la foto di un foglio o di una "
+        "lavagna scritti a mano in cantiere, oppure un audio con il racconto a voce della giornata, e l'IA prova a leggerli e a precompilare "
+        "cantiere, data, meteo, lavorazioni, mezzi e note. Controlli sempre tu prima di salvare.",
+        "Se nell'audio o nella foto si riconoscono anche le persone presenti con le relative ore, vengono proposte come «Operai presenti»: "
+        "confermi quelle giuste con un clic. Chi non risulta ancora in Organico viene segnalato, così lo aggiungi a mano dal riquadro qui sopra.",
+        "Serve l'informativa privacy sull'IA già attiva dalla barra laterale (la stessa usata per leggere le bolle DDT)."],
+     "strumenti": ["Rapportini"]},
     {"id": "3.33.0", "data": "2026-11-23", "titolo": "Scadenzario: assegna il cantiere e segna il saldato a più fatture insieme", "voci": [
         "Nella scheda «2. Documenti e Ipotesi», dopo la tabella delle fatture, c'è ora «🏗️ Assegna un cantiere a più fatture insieme»: scegli "
         "una controparte (cliente o fornitore) senza cantiere e un cantiere, e lo assegni a tutte le sue fatture in un colpo solo, invece di "

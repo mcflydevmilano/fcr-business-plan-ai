@@ -12,12 +12,16 @@ import ops_report
 import rp
 import storage
 import theme
+from sc import data_da
 from ui_util import colonna_cantiere, cantieri_vivi_rubrica, esempi_attivi, senza_esempi, banner_esempio, blocco_tabella, pannello_archivio, scarica_dossier, sola_lettura, sostituisci_tabella
 
 ss = st.session_state
 NOME = "Rapportini"                     # salvataggio condiviso: tutti i capicantiere scrivono qui
 PARAM = ("giorni_senza_rapporto", "preavviso_gg", "finestra_gg")
 NUOVO = "➕ Nuovo cantiere (scrivilo qui sotto)"
+TIPI_IA_RAPP = ["jpg", "jpeg", "png", "webp", "mp3", "wav", "m4a", "ogg"]
+MIME_IA_RAPP = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "webp": "image/webp",
+                "mp3": "audio/mpeg", "wav": "audio/wav", "m4a": "audio/mp4", "ogg": "audio/ogg"}
 
 
 @senza_esempi
@@ -210,6 +214,95 @@ def _scelta_cantiere(sel, nuovo):
     return (nuovo.strip() if sel == NUOVO or nuovo.strip() else sel)
 
 
+def _ia():
+    return ss.get("_ia") or (None, "")
+
+
+def _leggi_rapportino_con_ia(cant, solo):
+    """Foto di un foglio/lavagna scritti a mano, o audio con il racconto a voce del capocantiere: l'IA prova a precompilare il rapportino."""
+    fn, chiave = _ia()
+    file = st.file_uploader("Carica una foto o un audio del rapportino", type=TIPI_IA_RAPP, key="nr_ia_file",
+                            help="Foto di un foglio/lavagna scritti a mano in cantiere, oppure un audio con il racconto a voce della giornata.")
+    if not file:
+        return
+    if fn is None or not chiave:
+        st.caption("🤖 La lettura automatica con l'IA si attiva dalla barra laterale (spunta l'informativa privacy).")
+        return
+    if st.button("🤖 Leggi con l'IA e precompila il rapportino", key="nr_ia_btn", disabled=sola_lettura()):
+        try:
+            import ai
+            dati = file.getvalue()
+            ext = (file.name.rsplit(".", 1)[-1] if "." in file.name else "").lower()
+            contenuto = [rp.PROMPT_RAPPORTINO, ai.types.Part.from_bytes(data=dati, mime_type=MIME_IA_RAPP.get(ext, "application/octet-stream"))]
+            with st.spinner("Leggo il rapportino..."):
+                raw, _m = fn(chiave, contenuto, json_mode=True, temperature=0.0)
+            import json
+            r = rp.normalizza_ai_rapportino(json.loads(raw))
+            if r["cantiere"]:
+                if r["cantiere"] in cant:
+                    ss["nr_cantiere"] = r["cantiere"]
+                elif not solo:
+                    ss["nr_cantiere"] = NUOVO
+                    ss["nr_nuovo"] = r["cantiere"]
+            if r["data"]:
+                d = data_da(r["data"])
+                if d:
+                    ss["nr_data"] = d
+            if r["meteo"]:
+                ss["nr_meteo"] = r["meteo"]
+            if r["lavorazioni"]:
+                ss["nr_lav"] = r["lavorazioni"]
+            if r["mezzi"]:
+                ss["nr_mezzi"] = r["mezzi"]
+            if r["note"]:
+                ss["nr_note"] = r["note"]
+            if r["presenze"]:
+                ss["_rp_ia_presenze"] = r["presenze"]
+            if not any([r["cantiere"], r["lavorazioni"], r["meteo"], r["presenze"]]):
+                st.warning("L'IA non ha trovato dati leggibili: compila a mano.")
+            else:
+                st.success("Rapportino precompilato: controlla i campi qui sotto prima di salvare.")
+        except Exception as e:
+            try:
+                import ai
+                st.error(ai.messaggio_errore(e) if ai.errore_temporaneo(e) else f"Lettura non riuscita: {e}")
+            except Exception:
+                st.error("Lettura non riuscita: compila a mano.")
+
+
+def _presenze_ia_pendenti(utente, audit):
+    """Persone lette dall'IA: l'utente conferma quelle giuste, poi vengono aggiunte come operai presenti del giorno."""
+    pend = ss.get("_rp_ia_presenze")
+    if not pend:
+        return
+    st.markdown("**🤖 Persone lette dall'IA**")
+    tenute = []
+    for i, p in enumerate(pend):
+        if st.checkbox(f"{p['persona']} · {p['ore']:.1f}h", value=True, key=f"nr_ia_pres_{i}"):
+            tenute.append(p)
+    c1, c2 = st.columns(2)
+    if c1.button("✅ Conferma le presenze selezionate", key="nr_ia_pres_ok", disabled=sola_lettura(), width="stretch"):
+        cantiere = ss.get("nr_nuovo", "").strip() if ss.get("nr_cantiere") == NUOVO else ss.get("nr_cantiere")
+        data = ss.get("nr_data") or rp.oggi_italia()
+        if not cantiere or cantiere == NUOVO:
+            st.error("Scegli prima il cantiere qui sotto, poi conferma le presenze.")
+        else:
+            aggiunte, da_registrare = 0, []
+            for p in tenute:
+                if og.censito(p["persona"]):
+                    _aggiungi("rp_pres", rp.COLONNE_PRES, {"Data": data, "Cantiere": cantiere, "Persona": p["persona"], "Ore": p["ore"]}, utente, audit)
+                    aggiunte += 1
+                else:
+                    da_registrare.append(p["persona"])
+            ss.pop("_rp_ia_presenze", None)
+            if aggiunte:
+                st.success(f"{aggiunte} presenze aggiunte.")
+            if da_registrare:
+                st.info("Non ancora in Organico, aggiungili qui sopra in «Operai presenti»: " + ", ".join(da_registrare))
+    if c2.button("Ignora", key="nr_ia_pres_no", width="stretch"):
+        ss.pop("_rp_ia_presenze", None)
+
+
 def _tab_operai(utente, audit):
     st.markdown("##### 👷 Operai presenti (facoltativo, nome per nome)")
     st.caption("Aggiungi un operaio alla volta con le sue ore: qui sotto, nel rapportino del giorno, «Persone presenti» e «Ore lavorate» si calcolano da soli da questi nomi. "
@@ -264,6 +357,9 @@ def _tab_rapportino(utente, audit):
     st.markdown("##### Rapportino del giorno")
     _tab_operai(utente, audit)
     cant = _cantieri()
+    with st.expander("🤖 Compila da foto o audio (facoltativo)"):
+        _leggi_rapportino_con_ia(cant, _solo_da_rubrica())
+        _presenze_ia_pendenti(utente, audit)
     n_pad = ss.setdefault("rp_firma_n", 0)
     with st.expander("✍️ Firma (facoltativa): disegna con il dito"):
         st.caption("Firma qui sotto e premi «Conferma la firma». Poi compila e salva il rapportino: la firma resta legata a questo rapportino.")
